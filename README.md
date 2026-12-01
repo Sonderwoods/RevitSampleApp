@@ -3,9 +3,86 @@
 Shows designers where rainwater flows and ponds on a site during a cloudburst, and how a design change alters that —
 inside the modelling tool, in seconds. Built from [docs/PRD.md](docs/PRD.md).
 
-> **Screening model.** Results are for design comparison, not for permit or compliance evidence. Every map says so.
+> [!WARNING]
+> **This is an example app, and its methods are not verified.** Cloudburst exists to show what one stack can do:
+> Tauri desktop installers, a Rust back end and engine (native DLL and WebAssembly), Rhino 8 / Grasshopper and
+> Revit 2026 plug-ins, a web app, and live data from the Danish elevation model (DHM) API and OpenStreetMap.
+> The hydrology and hydraulics were implemented from the literature by software developers. **No hydraulic
+> engineer has reviewed or validated them.** Do not use the results for design, permits, insurance or compliance.
+> Read [Methods and limitations](#methods-and-limitations) and the full write-up in [docs/METHODS.md](docs/METHODS.md).
+>
+> **We are open to feedback, especially on the hydraulics.** If you work with urban flood modelling,
+> [open an issue](https://github.com/Sonderwoods/RevitSampleApp/issues). The questions we would most like answered
+> are at the end of [docs/METHODS.md](docs/METHODS.md#10-what-we-would-like-feedback-on).
 
-## Architecture
+The deployed web app says the same: a chip in the top bar, a notice on the start page and an *About* sheet with the
+architecture, methods, limitations and a feedback link (`Web/js/about.js`).
+
+## What it demonstrates
+
+| Area | What is shown | Where |
+| --- | --- | --- |
+| Rust engine | One crate with every calculation, behind a C ABI. It is compiled to a Windows DLL for .NET and to WebAssembly for the browser | `Shared/cloudburst-core` |
+| Tauri installers | Tauri 2 desktop app: `.msi` and a per-user setup `.exe` that also offers to install the Revit add-in and Rhino plug-in. Its Rust back end downloads DHM terrain and OpenStreetMap data natively (no CORS, no local server) | `Desktop/`, `.github/workflows/release.yml` |
+| Rhino / Grasshopper | `.rhp` plug-in with a display conduit, `.gha` components, and a Yak package | `Rhino/` |
+| Revit | Revit 2026 add-in with a ribbon, a dockable pane and DirectShape results | `Revit/` |
+| Shared .NET UI | One WPF panel and host contract (`ICloudburstHost`) used by both CAD hosts | `Shared/Cloudburst.Net`, `Shared/Cloudburst.UI` |
+| DHM API access | DHM/Terræn through the Datafordeler or Dataforsyningen WCS with an API key, via the browser, the `serve.py` relay or the desktop back end | `Web/js/sources/dhm.js`, `Web/serve.py`, `Desktop/src-tauri/src/main.rs` |
+| OpenStreetMap | Buildings, land cover and bridge cut-outs from the Overpass API, fetched automatically for imported terrain | `Web/js/sources/osm.js` |
+| Design editing | Swap surfaces, edit building footprints (drag corners, add kinks, remove corners, −/+ floors on the roof), save and compare options, PDF report | `Web/app.js`, `Web/js/building-editor.js`, `Web/js/report*.js` |
+| CI / delivery | Linux cross-builds and tests, Windows installer job, GitHub Pages deployment of the web app | `.github/workflows/` |
+
+## Full architecture
+
+```mermaid
+flowchart TB
+  subgraph FE["Front ends"]
+    WEB["Web app (PWA, GitHub Pages)<br/>Web/ – JS ES modules, no build step"]
+    DESK["Desktop app – Tauri 2<br/>Desktop/ – same Web/ front end<br/>.msi / setup .exe"]
+    RH["Rhino 8 plug-in (.rhp)<br/>+ Grasshopper (.gha), Yak package"]
+    RV["Revit 2026 add-in<br/>ribbon + dockable pane"]
+  end
+  subgraph NET[".NET 8 (Windows)"]
+    UI["Cloudburst.UI – shared WPF panel"]
+    NW["Cloudburst.Net – P/Invoke wrapper,<br/>SiteModel, ICloudburstHost"]
+  end
+  subgraph RUSTBE["Rust back end (desktop)"]
+    TCMD["Tauri commands:<br/>fetch_dhm, fetch_overpass (ureq)"]
+  end
+  WORKER["Web Worker<br/>engine-worker.js + cloudburst-wasm.js"]
+  WASM["cloudburst_core.wasm"]
+  DLL["cloudburst_core.dll (C ABI, ffi.rs)"]
+  subgraph CORE["cloudburst-core (Rust)"]
+    GRID["grid.rs – rasterise terrain, buildings,<br/>kerbs, bridge cut-outs, materials, soils"]
+    M1["instant.rs – Priority-Flood bluespots,<br/>fill–spill, MFD flow paths"]
+    M2["dynamic.rs – local-inertial 2D shallow water,<br/>rain-on-grid, losses, mass balance"]
+    AUX["rain.rs · infiltration.rs · retention.rs · raster.rs"]
+  end
+  subgraph DATA["Data"]
+    DHM["DHM/Terræn WCS<br/>(Datafordeler / Dataforsyningen, API key)"]
+    OSM["OpenStreetMap – Overpass API"]
+    DEM["AWS Terrain Tiles · Copernicus GLO-30"]
+    FILES["Terrain files: GeoTIFF, .asc, .xyz"]
+  end
+  RELAY["serve.py – local relay<br/>(DHM, Overpass, Copernicus)"]
+
+  WEB --> WORKER --> WASM --> CORE
+  DESK --> WORKER
+  DESK -. invoke .-> TCMD
+  RH --> UI
+  RV --> UI
+  UI --> NW --> DLL --> CORE
+  TCMD --> DHM
+  TCMD --> OSM
+  WEB --> RELAY --> DHM
+  RELAY --> OSM
+  WEB --> DEM
+  WEB --> FILES
+  RH --> FILES
+  RV --> FILES
+```
+
+## Architecture (folders)
 
 ```
 Shared/
@@ -131,6 +208,21 @@ Notes:
 Performance on a 4-core container: M1 1 M cells 0.31 s, 4 M cells 1.6 s. M2 ≈ 55 M cell-steps/s on CPU
 (≈ 20 min for 1 M cells × 8 h on 4 cores; scales with cores). A GPU backend (wgpu compute: DX12/Vulkan/Metal and
 WebGPU) is the planned next step to reach the 5-minute target.
+
+## Methods and limitations
+
+A short summary. The full write-up, read from the engine source, is [docs/METHODS.md](docs/METHODS.md).
+**None of it has been checked by a hydraulic engineer.**
+
+| Part | Method (as implemented) | Main limitations |
+| --- | --- | --- |
+| Grid | The site becomes a uniform raster (1 m by default). Buildings are solid blocks at least +5 m high, kerbs and walls are raised lines, bridge decks are cut out. Materials and JB soils set roughness, losses and infiltration | Results depend on terrain resolution and quality. Buildings are blocks: **floors do not change the flow, only the footprint does**. No culverts or underpasses |
+| Quick check (M1) | Priority-Flood depressions, fill–spill cascade, multiple-flow-direction paths (exponent 1.1). Runoff = `max(0, min(C·P, P − Ia) − sewer)` | No time or velocity. Nested depressions share one level (no full Fill–Spill–Merge hierarchy). Grid edges are always outlets |
+| Full simulation (M2) | Local-inertial 2D shallow water (Bates et al. 2010, de Almeida et al. 2012), θ = 0.8, Δt = 0.7·Δx/√(2gh), semi-implicit Manning friction, Froude ≤ 1, 1 mm wet/dry threshold, normal-depth outflow at open edges. Modified Horton infiltration, initial losses. Hazard = h·(v + 0.5) | No pipe network: the sewer is a lumped loss (34/29 mm or a fixed rate), not SWMM. No groundwater. CPU only (single-threaded in the browser) |
+| Rain | Chicago design storm (CDS) from an indicative Danish IDF fit (T10 4 h ≈ 35 mm, T100 4 h ≈ 59 mm) × climate factor | Not the official Skrift 30/32 values |
+| Validation | Lake at rest, mass balance, closed-form infiltration, tilted plane within 15 % | Environment Agency benchmarks (Test 2/8A) not run. No comparison with SCALGO, MIKE or observed floods |
+
+Feedback on any of this is welcome: [open an issue](https://github.com/Sonderwoods/RevitSampleApp/issues).
 
 ## Assumptions taken (to confirm)
 

@@ -1,5 +1,8 @@
 # Cloudburst web app
 
+> **Example app, methods not verified.** See the warning and [Methods and limitations](../README.md#methods-and-limitations)
+> in the main README, and [../docs/METHODS.md](../docs/METHODS.md). Feedback on the hydraulics is welcome.
+
 
 ## Start it (Windows)
 
@@ -43,10 +46,25 @@ offers keyless global elevation: **AWS Terrain Tiles** (works anywhere, also on 
 GLO-30** (needs `serve.py` or the desktop app). Both are 10–30 m and the dialog marks them *not suitable for site
 screening*: use them for an overview, and upload a national LiDAR terrain for real work. Tick **Add buildings & land
 cover from OpenStreetMap** to get building footprints, surface materials from land use / roads, and bridge cut-outs.
+For any terrain with a known metric coordinate system (DHM downloads, real-site cards, GeoTIFF uploads) the app also
+fetches the OpenStreetMap buildings by itself once the terrain has loaded, unless that box was unticked. If the download
+fails, **Add from OpenStreetMap** in step 1 retries it. The desktop app downloads it in its Rust back end
+(`fetch_overpass`); the browser tries several public Overpass instances in turn.
 Sources, licences and limits: [../docs/map-sources.md](../docs/map-sources.md).
 
 Real-site cards (Tåsinge Plads, …) open a page with a **Download terrain…** button and a drop zone for a terrain
 file. The key is never written to disk by the server and is not logged.
+
+## Edit buildings
+
+Turn on **Edit buildings** (map toolbar or step 1) and click a building:
+* drag a **corner** to move it, drag a **+** on an edge to add a corner (a kink), double-click a corner to remove it;
+* use **− / +** on the roof to remove or add a floor (3 m), or **×** to delete the building;
+* **Ctrl+Z** undoes, **Esc** deselects, and **Reset buildings** in step 1 restores the original footprints.
+
+Each finished edit rebuilds the grid and re-runs the quick check. The engine treats a building as a solid block, so the
+footprint changes the water, and the floors only change the 3D view and the report. Works for the example sites (their
+own buildings are replaced by the edited list) and for OpenStreetMap buildings. Code: `js/building-editor.js`.
 
 ## Terrain files
 

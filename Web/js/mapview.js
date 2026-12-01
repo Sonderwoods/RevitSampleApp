@@ -11,7 +11,7 @@ export class MapView {
     this.scenes = []; this.mode = 'single'; this.swipe = 0.5;
     this.showPaths = true; this.showLabels = true; this.animatePaths = true;
     this.onHover = onHover; this.onLeave = onLeave; this.onClick = onClick;
-    this.highlight = null; this.anim = null; this._raf = 0; this._t0 = performance.now();
+    this.highlight = null; this.anim = null; this.editor = null; this._raf = 0; this._t0 = performance.now();
     this._bindEvents();
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(canvas.parentElement);
     this.resize();
@@ -92,6 +92,7 @@ export class MapView {
       ctx.save(); ctx.beginPath(); ctx.rect(sx, 0, W - sx, H); ctx.clip(); this._drawScene(ctx, scenes[1], W, H, cam, now, exportMode); ctx.restore();
       this._drawSwipeHandle(ctx, sx, H, scenes);
     } else this._drawScene(ctx, scenes[0], W, H, cam, now, exportMode);
+    if (!exportMode && this.editor && this.mode === 'single' && cam === this.cam) this.editor.draw(ctx);
     if (!exportMode) this._drawScaleNorth(ctx, W, H, cam);
     ctx.restore();
   }
@@ -292,30 +293,35 @@ export class MapView {
       this.zoomBy(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0016)), e.clientX - r.left, e.clientY - r.top);
     }, { passive: false });
     c.addEventListener('pointerdown', (e) => {
-      const r = c.getBoundingClientRect(); const sx = e.clientX - r.left;
+      const r = c.getBoundingClientRect(); const sx = e.clientX - r.left, sy = e.clientY - r.top;
       c.setPointerCapture(e.pointerId); this.anim = null;
-      if (this.mode === 'swipe' && Math.abs(sx - this.W * this.swipe) < 22) drag = { swipe: true };
+      if (this.editor && this.mode === 'single' && e.button === 0 && this.editor.down(sx, sy)) drag = { edit: true };
+      else if (this.mode === 'swipe' && Math.abs(sx - this.W * this.swipe) < 22) drag = { swipe: true };
       else drag = { x: e.clientX, y: e.clientY, cx: this.cam.cx, cy: this.cam.cy, moved: false };
       c.classList.add('dragging');
     });
     c.addEventListener('pointermove', (e) => {
       const r = c.getBoundingClientRect(); const sx = e.clientX - r.left, sy = e.clientY - r.top;
       if (drag && drag.swipe) { this.swipe = clamp(sx / this.W, 0.03, 0.97); this.request(); return; }
+      if (drag && drag.edit) { this.editor.move(sx, sy); return; }
       if (drag) {
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
         this.cam.cx = drag.cx - dx / this.cam.k; this.cam.cy = drag.cy + dy / this.cam.k; this.request();
       }
-      c.style.cursor = this.mode === 'swipe' && Math.abs(sx - this.W * this.swipe) < 22 ? 'ew-resize' : (drag ? 'grabbing' : 'crosshair');
+      const ec = !drag && this.editor && this.mode === 'single' ? this.editor.cursor(sx, sy) : null;
+      c.style.cursor = ec || (this.mode === 'swipe' && Math.abs(sx - this.W * this.swipe) < 22 ? 'ew-resize' : (drag ? 'grabbing' : 'crosshair'));
       if (this.onHover) { const [wx, wy] = this.toWorld(sx, sy); this.onHover(wx, wy, sx, sy, sx > this.W * this.swipe ? 1 : 0); }
     });
     const end = (e) => {
+      if (drag && drag.edit) { this.editor.up(); drag = null; c.classList.remove('dragging'); return; }
+      if (drag && !drag.swipe && !drag.moved && this.editor) this.editor.clickEmpty();
       if (drag && !drag.swipe && !drag.moved && this.onClick) { const r = c.getBoundingClientRect(); this.onClick(...this.toWorld(e.clientX - r.left, e.clientY - r.top)); }
       drag = null; c.classList.remove('dragging');
     };
     c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
     c.addEventListener('pointerleave', () => this.onLeave && this.onLeave());
-    c.addEventListener('dblclick', (e) => { const r = c.getBoundingClientRect(); this.zoomBy(2, e.clientX - r.left, e.clientY - r.top); });
+    c.addEventListener('dblclick', (e) => { const r = c.getBoundingClientRect(); if (this.editor && this.mode === 'single' && this.editor.dblclick(e.clientX - r.left, e.clientY - r.top)) return; this.zoomBy(2, e.clientX - r.left, e.clientY - r.top); });
   }
 }
 

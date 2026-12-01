@@ -30,6 +30,7 @@
     </button>
     <nav class="crumbs" id="crumbs"></nav>
     <div class="top-right">
+      <button class="chip warn-chip" id="aboutChip" title="This is an example app: the methods are not verified. Click for the architecture, methods, limitations and how to give feedback.">Example app · methods not verified</button>
       <span class="chip subtle" id="engineChip"><span class="dot"></span>Loading engine…</span>
     </div>
   </header>
@@ -55,6 +56,7 @@
         <li><b>Export</b><span>map image or data</span></li>
       </ol>
     </section>
+    <div id="aboutNotice" class="about-notice-wrap"></div>
     <section class="gal-section" id="examplesSection">
       <div class="sec-head"><h2>Example sites</h2><span class="muted">Ready to run: terrain, buildings and surfaces included</span></div>
       <div class="cards" id="cardsSynthetic"></div>
@@ -67,7 +69,7 @@
       <div class="sec-head"><h2>Real Danish sites</h2><span class="muted">Known flood spots. These need terrain: a free API key or a terrain file</span></div>
       <div class="cards" id="cardsReal"></div>
     </section>
-    <footer class="gal-foot">Screening model for comparing design options, not for permits or compliance. Results depend on terrain resolution and surface assumptions.</footer>
+    <footer class="gal-foot">Example app: a screening model for comparing design options, with hydraulic methods that have not been verified by a hydraulic engineer. Not for design, permits or compliance. Results depend on terrain resolution and surface assumptions. <button class="linklike" id="aboutFoot">Methods, limitations and feedback</button></footer>
   </main>
 
   <main id="workspace" class="screen workspace hidden">

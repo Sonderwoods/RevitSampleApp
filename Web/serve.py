@@ -30,7 +30,12 @@ UPSTREAM = {
 COPERNICUS = "https://copernicus-dem-30m.s3.amazonaws.com"
 COPERNICUS_PATH = re.compile(r"^/proxy/copernicus/(Copernicus_DSM_COG_10_[NS]\d\d_00_[EW]\d{3}_00_DEM)/\1\.tif$")
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
-OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
+OVERPASS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+]
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):

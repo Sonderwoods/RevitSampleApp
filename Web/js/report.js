@@ -67,7 +67,7 @@ function recordFromCurrent(S, hooks) {
   return {
     id: 'current', name: S.site.name, createdAt: new Date().toISOString(), site: siteInfoOf(S), settings: settingsOf(S),
     preset: S.info.presets.find((p) => p.id === S.settings.presetId) || null,
-    grid: S.grid, instant: S.instant, base: S.scene && S.scene.base, buildingsVec: S.sampleJson ? S.sampleJson.buildings : null,
+    grid: S.grid, instant: S.instant, base: S.scene && S.scene.base, buildingsVec: S.buildings || (S.sampleJson ? S.sampleJson.buildings : null),
     dyn: freshDyn(S, hooks), retention: retentionNow(S), siteDesc: S.siteDesc, palette: S.info.palette,
   };
 }
