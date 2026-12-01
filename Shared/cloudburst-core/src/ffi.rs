@@ -224,6 +224,14 @@ pub unsafe extern "C" fn cb_site_add_building_footprint(site: *mut Site, xs: *co
     }
 }
 
+/// Remove every building from a site (e.g. a sample's own buildings, before adding user-edited footprints).
+#[no_mangle]
+pub unsafe extern "C" fn cb_site_clear_buildings(site: *mut Site) {
+    if let Some(site) = site.as_mut() {
+        site.buildings.clear();
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn cb_site_add_region_polygon(site: *mut Site, xs: *const f64, ys: *const f64, n: i32, material: i32, soil: i32, compaction: i32, sewer: i32) {
     if let Some(site) = site.as_mut() {

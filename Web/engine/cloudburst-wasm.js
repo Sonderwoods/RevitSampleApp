@@ -98,7 +98,7 @@ export class CloudburstEngine {
   // ---------- grid
   /**
    * Build a grid. `site` is either {sample: id} or a plain site description:
-   * { terrainBytes?: Uint8Array (GeoTIFF/ASC), terrainStep?, buildings?: [{xs,ys,height}], surfaces?: [{material, xs, ys}], kerbs?: [{xs,ys,height}], bridgeCuts?: [{xs,ys}] }
+   * { terrainBytes?: Uint8Array (GeoTIFF/ASC), terrainStep?, replaceBuildings?: bool, buildings?: [{xs,ys,height}], surfaces?: [{material, xs, ys}], kerbs?: [{xs,ys,height}], bridgeCuts?: [{xs,ys}] }
    */
   buildGrid(site, settings = {}) {
     const st = { cellSize: 1, buildingMinHeight: 5, maxCells: 1_500_000, defaultSoil: 6, defaultMaterial: -1, useRoofHeight: 0, ...settings };
@@ -114,6 +114,8 @@ export class CloudburstEngine {
         new Uint8Array(this._mem, p, b.length).set(b);
         if (this.x.cb_site_add_terrain_bytes(siteH, p, b.length, site.terrainStep || 1, 0) < 0) throw this._err('terrain');
       }
+      // replaceBuildings: the description carries the full (user-edited) building list, so drop the sample's own first.
+      if (site.replaceBuildings && this.x.cb_site_clear_buildings) this.x.cb_site_clear_buildings(siteH);
       const matIndex = (id) => Math.max(0, this.palette.materials.findIndex((m) => m.id === id));
       for (const b of site.buildings || []) {
         const [px, nx] = this._f64(b.xs); const [py, ny] = this._f64(b.ys); frees.push([px, nx], [py, ny]);

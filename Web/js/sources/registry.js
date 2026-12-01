@@ -62,7 +62,7 @@ export const SOURCES = [
     note: 'Regional overview / sanity check only. 30 m posting and a surface model: unsuitable for site-scale screening.',
   },
   {
-    id: 'osm', kind: 'context', name: 'OpenStreetMap buildings, land cover and bridges', provider: 'Overpass API (overpass-api.de, fallback kumi.systems)',
+    id: 'osm', kind: 'context', name: 'OpenStreetMap buildings, land cover and bridges', provider: 'Overpass API (overpass-api.de, with public mirrors as fallback)',
     coverage: 'Global (quality varies)', region: null, nativeResM: null, model: 'vector', crs: 'WGS84 → terrain CRS',
     licence: 'ODbL 1.0 – attribution; share-alike for derived databases', attribution: OSM_ATTRIBUTION, licenceUrl: 'https://www.openstreetmap.org/copyright',
     keyRequired: false, browser: 'yes (CORS), or via the local relay', status: 'fixtures',

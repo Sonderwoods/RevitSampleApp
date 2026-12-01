@@ -12,7 +12,13 @@
 // Known gaps (OSM, not this code): private gardens / paving inside blocks are rarely mapped, so urban blocks are
 // often left at the default material; road widths are typical values, not measured.
 
-export const OVERPASS_ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+// Public Overpass instances, tried in order (keep in sync with Web/serve.py and Desktop/src-tauri/src/main.rs).
+export const OVERPASS_ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+];
 export const OSM_ATTRIBUTION = '© OpenStreetMap contributors (ODbL)';
 
 /** Overpass QL for a lat/lon box. */
@@ -34,7 +40,14 @@ out geom;`;
 /** Fetch raw Overpass JSON (tries the local relay first when available, then public endpoints). */
 export async function fetchOverpass(bboxLL, { fetchFn, endpoints = OVERPASS_ENDPOINTS, useProxy = false } = {}) {
   const f = fetchFn || fetch;
-  const body = 'data=' + encodeURIComponent(overpassQuery(bboxLL));
+  const query = overpassQuery(bboxLL);
+  // Desktop app: the Rust back end downloads it (no CORS, same endpoint list).
+  const tauri = !fetchFn && typeof window !== 'undefined' && window.__TAURI__ && window.__TAURI__.core;
+  if (tauri) {
+    try { return JSON.parse(await tauri.invoke('fetch_overpass', { query })); }
+    catch (e) { throw new Error(`OpenStreetMap data could not be downloaded (${e && e.message ? e.message : e}). The terrain still works without it.`); }
+  }
+  const body = 'data=' + encodeURIComponent(query);
   const urls = useProxy ? ['proxy/overpass', ...endpoints] : endpoints;
   let last = null;
   for (const u of urls) {

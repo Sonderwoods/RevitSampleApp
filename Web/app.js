@@ -5,6 +5,8 @@ import { h, $, $$, clamp, debounce, fmtInt, fmt1, fmtVol, fmtArea, fmtCm, fmtClo
 import { DEPTH, VELOCITY, HAZARD, TPEAK, INFIL, DIFF, LAYERS } from './js/colors.js';
 import { baseCanvas, buildingsCanvas, overlayCanvas, materialCanvas, materialsPresent, sampleAt, cellAt, differenceArray } from './js/raster.js';
 import { MapView, roundRect } from './js/mapview.js';
+import { openAbout, aboutNotice } from './js/about.js';
+import { BuildingEditor, floorsOf } from './js/building-editor.js';
 import { openDhmPicker, fetchDhmAuto, hasBuiltInKey } from './js/dhm.js';
 import { addSiteSource, addExportAction, siteSources, exportActions, hooks } from './js/hooks.js';
 import { help, term, TERMS, installTips } from './js/terms.js';
@@ -63,7 +65,10 @@ const S = {
   surfaceSwap: {},          // original material id -> replacement id (design change on the sample's surface regions)
   groundMaterial: null,     // palette id for cells no region covers (null = engine default)
   speedK: 1,                // learned ratio actual/estimated run time, so the next estimate is honest
+  buildings: null,          // editable footprints [{name, xs, ys, height}] (sample or OSM); drawn and sent to the engine
+  buildingsEdited: false, buildingsRev: 0, editBuildings: false,
 };
+let editor = null;
 let map = null;
 
 // ------------------------------------------------------------------------------------------------ boot
@@ -75,6 +80,8 @@ async function boot() {
   $('#engineChip').innerHTML = `<span class="dot ok"></span>Engine ${S.info.version} · WebAssembly`;
   $('#brand').onclick = () => { location.hash = '#/'; };
   $('#startExample').onclick = () => { location.hash = '#/site/demo_block'; };
+  $('#aboutChip').onclick = openAbout; $('#aboutFoot').onclick = openAbout;
+  $('#aboutNotice').append(aboutNotice(openAbout));
   registerBuiltIns(); installTips();
   hooks.addEventListener('change', () => { renderSources(); if (S.grid) renderLeft(); });
   renderGallery();
@@ -289,6 +296,8 @@ function closeSite() {
   if (S.grid) S.cb.freeGrid(S.grid).catch(() => {});
   Object.assign(S, { site: null, siteDesc: null, sampleJson: null, grid: null, scene: null, instant: null, dyn: null, frame: -1, source: 'instant', compare: null, options: [], layer: 'depth', matCanvas: null, surfaceSwap: {}, groundMaterial: null });
   S.retention.result = null;
+  Object.assign(S, { buildings: null, buildingsEdited: false, buildingsRev: 0 });
+  if (editor) editor.reset();
   if (map) map.setScenes([]);
   $('#siteDrop').classList.add('hidden');
 }
@@ -297,6 +306,38 @@ function ensureMap() {
   if (map) return;
   map = new MapView($('#map'), { onHover, onLeave: () => $('#tooltip').classList.add('hidden') });
   window.__map = map;
+  editor = new BuildingEditor(map, {
+    getBuildings: () => (S.compare ? null : S.buildings),
+    onCommit: onBuildingsEdited,
+    onSelect: () => renderCaption(),
+  });
+  window.addEventListener('keydown', (e) => {
+    if (!S.editBuildings || S.compare || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '')) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (!editor.undo()) toast('Nothing to undo'); }
+    else if (e.key === 'Escape') editor.select(-1);
+  });
+}
+
+// ---------- building editing (js/building-editor.js)
+const rebuildAfterEdit = debounce(() => applyDesignChange(), 250);
+function onBuildingsEdited() {
+  S.buildingsEdited = true; S.buildingsRev++;
+  if (S.scene) map.request();
+  rebuildAfterEdit();
+}
+function setEditBuildings(on) {
+  S.editBuildings = !!on && !!S.buildings;
+  map.editor = S.editBuildings ? editor : null;
+  if (!S.editBuildings) editor.select(-1);
+  if (S.editBuildings && S.view3d) toggle3D(false);
+  renderMapChrome(); map.request();
+  if (S.editBuildings) toast('Click a building to edit it: drag corners, drag a "+" to add a corner, double-click a corner to remove it, −/+ on the roof for floors. Ctrl+Z undoes.');
+}
+function resetBuildings() {
+  const orig = S.sampleJson ? S.sampleJson.buildings : (S.site.osmBuildings || []);
+  S.buildings = orig.map((b) => ({ ...b, xs: [...b.xs], ys: [...b.ys] }));
+  S.buildingsEdited = false; S.buildingsRev++; editor.reset();
+  applyDesignChange(); toast('Buildings reset to the original footprints');
 }
 
 /** The engine's site description: the sample (or terrain bytes) plus the user's surface swaps. */
@@ -307,12 +348,16 @@ function siteDescription() {
     const regs = (S.sampleJson && S.sampleJson.surfaces) || [];
     const first = regs.findIndex((r) => S.surfaceSwap[r.material]);
     const surfaces = first < 0 ? [] : regs.slice(first).map((r) => (S.surfaceSwap[r.material] ? { ...r, material: S.surfaceSwap[r.material] } : r));
-    return surfaces.length ? { sample: S.site.id, surfaces } : { sample: S.site.id };
+    const out = surfaces.length ? { sample: S.site.id, surfaces } : { sample: S.site.id };
+    if (S.buildingsEdited && S.buildings) Object.assign(out, { replaceBuildings: true, buildings: S.buildings });
+    return out;
   }
   // imported terrain: surfaces come from OpenStreetMap (if added); a swap replaces the whole list (later regions win)
   const base = S.site.baseSurfaces || [];
-  if (base.some((r) => S.surfaceSwap[r.material])) return { terrainBytes: S.siteDesc.terrainBytes, surfaces: base.map((r) => (S.surfaceSwap[r.material] ? { ...r, material: S.surfaceSwap[r.material] } : r)) };
-  return { terrainBytes: S.siteDesc.terrainBytes };
+  const out = { terrainBytes: S.siteDesc.terrainBytes };
+  if (base.some((r) => S.surfaceSwap[r.material])) out.surfaces = base.map((r) => (S.surfaceSwap[r.material] ? { ...r, material: S.surfaceSwap[r.material] } : r));
+  if (S.buildingsEdited && S.buildings) out.buildings = S.buildings; // replaces the OSM list kept with the prepared terrain
+  return out;
 }
 /** Where the terrain came from (source, resolution, CRS, suitability, attribution, OSM); null for built-in examples. */
 function terrainInfo() { return S.site && S.site.kind !== 'synthetic' ? terrainMeta(S.site.info, S.siteDesc && S.siteDesc.prepared) : null; }
@@ -322,6 +367,7 @@ async function reprocessTerrain() {
   if (S.dynRun) { S.dynRun.cancel(); S.dynRun = null; }
   Object.assign(S, { dyn: null, source: 'instant', frame: -1, surfaceSwap: {}, matCanvas: null });
   S.site.baseSurfaces = null;
+  Object.assign(S, { buildings: null, buildingsEdited: false }); if (editor) editor.reset();
   S.siteDesc = { terrainBytes: S.site.rawTerrain };
   await loadGrid({ refit: false });
 }
@@ -389,13 +435,27 @@ async function loadGrid({ refit = true, cellSizes = null } = {}) {
   S.grid = grid;
   $('#siteDrop').classList.add('hidden');
   const base = baseCanvas(grid, S.info.palette);
-  const vecB = S.sampleJson ? S.sampleJson.buildings : (S.siteDesc.buildings && S.siteDesc.buildings.length ? S.siteDesc.buildings : null); // [map-sources hook] OSM footprints
+  if (S.buildings == null) { // first build of this site: the sample's buildings or the OSM footprints become the editable list
+    const src = S.sampleJson ? S.sampleJson.buildings : (S.siteDesc.buildings || []); // [map-sources hook] OSM footprints
+    if (!S.sampleJson) S.site.osmBuildings = src;
+    S.buildings = src.length ? src.map((b) => ({ ...b, xs: [...b.xs], ys: [...b.ys] })) : null;
+  }
+  const vecB = S.buildings;
   S.scene = { grid, base, buildingsVec: vecB, buildingsRaster: vecB ? null : buildingsCanvas(grid) };
   map.setScenes([S.scene]); if (refit) map.fit();
   if (S.view3d && S.v3) S.v3.setSite(grid, base, S.scene.buildingsVec);
   renderLeft(); renderRight(); renderMapChrome();
   await runInstantNow();
   computeRetention();
+  autoAddOsm();
+}
+
+/** Imported terrain has no buildings: fetch OpenStreetMap footprints once per site, unless the user turned that off. */
+function autoAddOsm() {
+  if (!S.site || S.site.kind === 'synthetic' || S.site.osmTried || store.get('cb.src.osm') === 'off') return;
+  const tm = terrainInfo(); if (!tm || !tm.canAddOsm) return;
+  S.site.osmTried = true;
+  addOsmContext($('#addOsm'));
 }
 
 // ---------- real sites
@@ -611,7 +671,8 @@ function renderMapChrome() {
   }
   const tb = $('#toggleBar'); tb.innerHTML = '';
   tb.append(toggleBtn('Flow lines', S.showPaths, (v) => { S.showPaths = v; map.showPaths = v; map.request(); renderLegend(); }, TERMS.flowPaths),
-    toggleBtn('Labels', S.showLabels, (v) => { S.showLabels = v; map.showLabels = v; map.request(); renderLegend(); }, 'Volume and depth of the largest ponds'));
+    toggleBtn('Labels', S.showLabels, (v) => { S.showLabels = v; map.showLabels = v; map.request(); renderLegend(); }, 'Volume and depth of the largest ponds'),
+    ...(S.buildings ? [toggleBtn('Edit buildings', S.editBuildings, (v) => { setEditBuildings(v); renderLeft(); }, 'Drag corners, add corners on edges, −/+ floors on the roof')] : []));
   tb.classList.toggle('hidden', !!S.compare);
   const vs = $('#viewSeg'); vs.innerHTML = '';
   vs.append(h(`button${!S.view3d ? '.on' : ''}`, { 'aria-pressed': String(!S.view3d), title: 'Map seen from above', html: `${icon('map', 16)}2D`, onclick: () => toggle3D(false) }),
@@ -721,7 +782,7 @@ function renderCaption() {
 function hazardWord(v) { return v < 0.5 ? `low (${v.toFixed(2)})` : v < 0.75 ? `caution (${v.toFixed(2)})` : v < 1.25 ? `danger for some (${v.toFixed(2)})` : v < 2 ? `danger for most (${v.toFixed(2)})` : `danger for all (${v.toFixed(2)})`; }
 function onHover(x, y, sx, sy, side) {
   const tt = $('#tooltip');
-  if (!S.grid || S.view3d) { tt.classList.add('hidden'); return; }
+  if (!S.grid || S.view3d || (S.editBuildings && editor && editor.hover)) { tt.classList.add('hidden'); return; }
   const rows = [];
   if (S.compare) {
     const { a, b } = S.compare;
@@ -735,8 +796,8 @@ function onHover(x, y, sx, sy, side) {
     if (k < 0) { tt.classList.add('hidden'); return; }
     rows.push(['Elevation', `${g.terrainZ[k].toFixed(2)} m`]);
     if (g.building[k] >= 0) {
-      const b = S.sampleJson && S.sampleJson.buildings[g.building[k]];
-      rows.push(['Building', b ? `${b.name} · ${b.height} m` : `${(g.z[k] - g.terrainZ[k]).toFixed(1)} m`]);
+      const b = S.buildings && S.buildings[g.building[k]];
+      rows.push(['Building', b ? `${b.name ? `${b.name} · ` : ''}${floorsOf(b)} floor${floorsOf(b) > 1 ? 's' : ''}, ${Math.round(b.height)} m` : `${(g.z[k] - g.terrainZ[k]).toFixed(1)} m`]);
     } else {
       const m = S.info.palette.materials[g.material[k]];
       rows.push(['Surface', m ? m.name : '–']);
@@ -855,11 +916,17 @@ function siteSummary() {
 function siteStepBody() {
   const out = [];
   if (S.site && S.grid) {
-    const g = S.grid; const nB = S.sampleJson ? S.sampleJson.buildings.length : (S.siteDesc && S.siteDesc.buildings && S.siteDesc.buildings.length) || null;
+    const g = S.grid; const nB = S.buildings ? S.buildings.length : null;
     out.push(h('p.site-line', h('b', S.site.name), h('span.muted', [
       `${fmtInt(g.nx * g.dx)} × ${fmtInt(g.ny * g.dx)} m`, `${g.dx} m grid`,
-      nB != null ? `${nB} buildings` : 'terrain only',
+      nB != null ? `${nB} building${nB === 1 ? "" : "s"}` : 'terrain only',
     ].join(' · '))));
+    if (S.buildings) {
+      const eb = h('div.row-btns',
+        h(`button.btn.small${S.editBuildings ? '.primary' : '.ghost'}`, { 'aria-pressed': String(S.editBuildings), onclick: () => setEditBuildings(!S.editBuildings), html: `${icon('layers', 13)} ${S.editBuildings ? 'Done editing buildings' : 'Edit buildings'}` }),
+        S.buildingsEdited ? h('button.btn.ghost.small', { onclick: resetBuildings, html: `${icon('undo', 13)} Reset buildings` }) : null);
+      out.push(eb, h('p.step-note.small', 'On the map: drag corners, drag a "+" on an edge to add a corner, double-click a corner to remove it, −/+ on the roof for floors. The flow model treats a building as a solid block, so the footprint changes the water; floors change the 3D view and the report.'));
+    }
     const tm = terrainInfo();
     if (S.site.kind !== 'synthetic' && !(tm && (tm.osm || tm.canAddOsm))) out.push(h('p.step-note', 'Terrain from a file or DHM: buildings are not in the terrain and every surface counts as one material (choose it in step 3).'));
     if (tm) out.push(...terrainBlock(tm));
@@ -1087,7 +1154,7 @@ function estimateRunRawS() {
 /** Estimate corrected by what the last run on this computer actually took. */
 function estimateRunS() { return estimateRunRawS() * S.speedK; }
 function fmtEstimate(sec) { return sec < 60 ? `about ${Math.max(5, Math.round(sec / 5) * 5)} s` : `about ${Math.round(sec / 60)} min`; }
-function settingsKey() { return JSON.stringify({ ...S.settings, cell: S.dynCell, dur: S.dynDuration, swap: S.surfaceSwap, ground: S.groundMaterial }); }
+function settingsKey() { return JSON.stringify({ ...S.settings, cell: S.dynCell, dur: S.dynDuration, swap: S.surfaceSwap, ground: S.groundMaterial, buildings: S.buildingsRev }); }
 
 function renderDynBox() {
   const box = $('#dynBox'); if (!box) return; box.innerHTML = '';
@@ -1385,14 +1452,16 @@ function shortName(name) { const m = /[–-]\s*(.+)$/.exec(name); return (m ? m[
 function designLabel() {
   const parts = Object.entries(S.surfaceSwap).map(([from, to]) => `${(mat(from) || { name: from }).name} → ${(mat(to) || { name: to }).name}`);
   if (S.groundMaterial) parts.push(`ground → ${(mat(S.groundMaterial) || { name: S.groundMaterial }).name}`);
+  if (S.buildingsEdited) parts.push('buildings edited');
   return parts.length ? parts.join(', ') : 'as drawn';
 }
 
 function snapshot(name, grid, sampleJson, inst, base, short = null) {
+  const bvec = grid === S.grid ? S.buildings : sampleJson ? sampleJson.buildings : null;
   return {
     id: Math.random().toString(36).slice(2), name, short: short || shortName(name), caption: captionText(),
-    grid, base: base || baseCanvas(grid, S.info.palette), buildingsVec: sampleJson ? sampleJson.buildings : null,
-    buildingsRaster: sampleJson ? null : buildingsCanvas(grid), depth: inst.depth, stats: inst.stats, bluespots: inst.bluespots, paths: inst.paths,
+    grid, base: base || baseCanvas(grid, S.info.palette), buildingsVec: bvec ? bvec.map((b) => ({ ...b, xs: [...b.xs], ys: [...b.ys] })) : null,
+    buildingsRaster: bvec ? null : buildingsCanvas(grid), depth: inst.depth, stats: inst.stats, bluespots: inst.bluespots, paths: inst.paths,
     report: reportOptionMeta(S, grid, sampleJson, { settingsKey }), // [report-hook] inputs/dynamic/retention for the PDF report
   };
 }

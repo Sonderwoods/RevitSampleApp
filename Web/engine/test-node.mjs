@@ -29,3 +29,15 @@ if (Math.max(...dc.infiltrated) > 0.001 + 1e-6 || dc.permeability.cappedCells ==
 e.setInfiltrationCap(g, []);
 console.log('retention', JSON.stringify(e.retention(g)));
 const tif = e.sample('city_plaza'); console.log('sample json keys', Object.keys(tif).join(','), tif.z.length);
+// replaceBuildings: an edited building list replaces the sample's own buildings
+{
+  const sj = e.sample('demo_block');
+  const count = (g) => { let n = 0; for (const v of g.building) if (v >= 0) n++; return n; };
+  const g0 = e.buildGrid({ sample: 'demo_block' });
+  const g1 = e.buildGrid({ sample: 'demo_block', replaceBuildings: true, buildings: sj.buildings.slice(1) });
+  const g2 = e.buildGrid({ sample: 'demo_block', replaceBuildings: true, buildings: [] });
+  const [n0, n1, n2] = [count(g0), count(g1), count(g2)];
+  console.log('replaceBuildings cells', n0, n1, n2);
+  if (!(n0 > n1 && n1 > 0 && n2 === 0)) throw new Error('replaceBuildings did not replace the sample buildings');
+  [g0, g1, g2].forEach((g) => e.freeGrid(g));
+}

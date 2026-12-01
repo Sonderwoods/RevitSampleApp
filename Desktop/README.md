@@ -1,8 +1,11 @@
 # Cloudburst desktop app (Tauri 2)
 
 A native Windows (also macOS/Linux) app that hosts the web front end (`../Web`) and its WebAssembly engine in a
-WebView window. DHM terrain is downloaded by Rust code in the app (`src-tauri/src/main.rs`, command `fetch_dhm`), so
-there are no CORS limits and no Python or local server is needed.
+WebView window. DHM terrain and OpenStreetMap buildings/land cover are downloaded by Rust code in the app
+(`src-tauri/src/main.rs`, commands `fetch_dhm` and `fetch_overpass`), so there are no CORS limits and no Python or local
+server is needed.
+
+> Example app: the hydraulic methods are not verified. See [../docs/METHODS.md](../docs/METHODS.md).
 
 * **Installers**: GitHub Actions → `build` workflow → artifact **cloudburst-desktop-windows** (`.msi` and NSIS setup `.exe`).
   The setup `.exe` is per-user (no administrator rights) and also offers to install the Revit 2026 add-in and the
